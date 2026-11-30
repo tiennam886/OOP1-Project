@@ -16,6 +16,7 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public class AttackSurfaceManager {
@@ -109,6 +110,8 @@ public class AttackSurfaceManager {
             System.out.print("Input Asset's Value (EX: example.com, 1.1.1.1): ");
             var val = scanner.nextLine().trim();
             if (val.isEmpty()) throw new InvalidAssetException("Asset's value can not be empty!");
+            if (Objects.equals(typeChoice, "1") && !isValidDomain(val)) throw new InvalidAssetException("Invalid format of Domain!");
+            if (Objects.equals(typeChoice, "2") && !isValidIp(val)) throw new InvalidAssetException("Invalid format of IP!");
             var duplicateOpt = findExistingAsset(val);
             if (duplicateOpt.isPresent()) {
                 Asset existing = duplicateOpt.get();
@@ -838,6 +841,34 @@ public class AttackSurfaceManager {
         return inventory.stream()
                 .filter(asset -> asset.getValue().equalsIgnoreCase(normalizedValue))
                 .findFirst();
+    }
+
+    // Validates standard domain names (e.g., example.com, sub.domain.co.uk)
+    private static final Pattern DOMAIN_PATTERN = Pattern.compile(
+            "^(?:[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\\.)+[a-zA-Z]{2,63}$"
+    );
+
+    // Validates standard IPv4 addresses (e.g., 192.168.1.1, 10.0.0.1)
+    private static final Pattern IPV4_PATTERN = Pattern.compile(
+            "^((25[1-5]|(2[1-4]|1\\d|[1-9]?\\d))\\.){3}(25[1-5]|(2[1-4]|1\\d|[1-9]?\\d))$"
+    );
+
+    // Validates standard IPv6 addresses (e.g., 2001:db8::1)
+    private static final Pattern IPV6_PATTERN = Pattern.compile(
+            "^(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|" +
+                    "^::(?:[0-9a-fA-F]{1,4}:){0,5}[0-9a-fA-F]{1,4}|" +
+                    "^(?:[0-9a-fA-F]{1,4}:){1,6}::$"
+    );
+
+    public static boolean isValidDomain(String domain) {
+        if (domain == null || domain.isBlank()) return false;
+        return DOMAIN_PATTERN.matcher(domain.trim().toLowerCase()).matches();
+    }
+
+    public static boolean isValidIp(String ip) {
+        if (ip == null || ip.isBlank()) return false;
+        String trimmedIp = ip.trim();
+        return IPV4_PATTERN.matcher(trimmedIp).matches() || IPV6_PATTERN.matcher(trimmedIp).matches();
     }
 }
 
