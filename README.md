@@ -129,7 +129,7 @@ com.asm/
 javac --enable-preview --release 27 -d bin $(find src -name "*.java")
 
 # 2. Run the application CLI
-java --enable-preview -cp bin com.asm.app.AttackSurfaceManager
+java --enable-preview -cp bin AttackSurfaceManager
 ```
 
 ---
