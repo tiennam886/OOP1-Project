@@ -127,15 +127,15 @@ public class AttackSurfaceManager {
             System.out.print("Exposure Perimeter (1: PUBLIC, 2: INTERNAL): ");
             var exp = "2".equals(scanner.nextLine().trim()) ? Exposure.INTERNAL : Exposure.PUBLIC;
 
-            System.out.print("Contact of Owner: ");
+            System.out.print("Contact of Owner: \n");
             System.out.print("Enter Owner Name/Team [Default: DevSecOps]: ");
             var ownerName = scanner.nextLine().trim();
             if (ownerName.isBlank()) ownerName = "DevSecOps";
 
-            System.out.print("Enter Owner Email [Default: " + ownerName.toLowerCase().replaceAll("\\s+", "") + "@company.com]: ");
+            System.out.print("Enter Owner Email [Default: " + ownerName.toLowerCase().replaceAll("\\s+", "") + "@"+val+"]: ");
             var ownerEmail = scanner.nextLine().trim();
             if (ownerEmail.isBlank()) {
-                ownerEmail = ownerName.toLowerCase().replaceAll("\\s+", "") + "@company.com";
+                ownerEmail = ownerName.toLowerCase().replaceAll("\\s+", "") + "@"+val;
             }
             var owner = new OwnerContact(ownerName, ownerEmail);
 
