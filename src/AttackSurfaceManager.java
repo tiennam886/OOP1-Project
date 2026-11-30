@@ -373,18 +373,59 @@ public class AttackSurfaceManager {
                     }
                 }
                 System.out.printf("[+] Successfully added %d new child subdomains into inventory.%n", addedCount);
+
+                System.out.println("\n[*] Launching multi-threaded port scan across all discovered subdomains...");
+                for (String sub : domainAsset.getSubdomains()) {
+                    System.out.printf("%n[*] Scanning ports for subdomain: %s...%n", sub);
+                    Map<Integer, String> subPorts = discoveryScanner.scanPorts(sub, DiscoveryScanner.DEFAULT_PORTS);
+
+                    if (subPorts.isEmpty()) {
+                        System.out.printf("  [-] No responsive open ports on subdomain: %s%n", sub);
+                    } else {
+                        System.out.printf("  [+] Identified %d open ports on %s:%n", subPorts.size(), sub);
+                        subPorts.forEach((p, banner) -> System.out.printf("      -> Port %-5d | Banner: %s%n", p, banner));
+
+                        try {
+                            String resolvedIp = InetAddress.getByName(sub).getHostAddress();
+                            System.out.printf("      [*] DNS Resolution: %s -> %s%n", sub, resolvedIp);
+
+                            var subAssetOpt = findExistingAsset(sub);
+                            if (subAssetOpt.isPresent() && subAssetOpt.get() instanceof DomainAsset subDomainAsset) {
+                                subDomainAsset.setAssociatedIp(resolvedIp);
+                                subDomainAsset.setLastScanned(Instant.now());
+                            }
+
+                            var existingIpOpt = findExistingAsset(resolvedIp);
+                            if (existingIpOpt.isPresent() && existingIpOpt.get() instanceof IpAsset existingIp) {
+                                subPorts.forEach(existingIp::addOpenPort);
+                                System.out.printf("      [+] Merged %d open ports into existing IP [%s].%n",
+                                        subPorts.size(), existingIp.getId());
+                            } else {
+                                var newIpId = "A-" + (++idSequence);
+                                var newIpAsset = new IpAsset(newIpId, resolvedIp, domainAsset.getEnvironment(),
+                                        domainAsset.getExposure(), domainAsset.getOwner(), "/32");
+                                subPorts.forEach(newIpAsset::addOpenPort);
+                                inventory.add(newIpAsset);
+                                System.out.printf("      [+] Registered new IpAsset [%s] (%s) with %d open ports.%n",
+                                        newIpId, resolvedIp, subPorts.size());
+                            }
+                        } catch (UnknownHostException e) {
+                            System.out.printf("      [-] Could not resolve IP for subdomain: %s%n", sub);
+                        }
+                    }
+                }
             }
         }
 
-        System.out.println("[*] Launching multi-threaded port scan across 16 critical network ports...");
+        System.out.printf("%n[*] Launching multi-threaded port scan on main target: %s...%n", target.getValue());
         Map<Integer, String> openPorts = discoveryScanner.scanPorts(target.getValue(), DiscoveryScanner.DEFAULT_PORTS);
 
         if (openPorts.isEmpty()) {
-            System.out.println("[-] No responsive open ports identified within scanned scope.");
+            System.out.println("[-] No responsive open ports identified on main target.");
             return;
         }
 
-        System.out.printf("[+] Identified %d open ports on %s:%n", openPorts.size(), target.getValue());
+        System.out.printf("[+] Identified %d open ports on main target %s:%n", openPorts.size(), target.getValue());
         openPorts.forEach((p, banner) -> System.out.printf("  -> Port %-5d | Banner: %s%n", p, banner));
 
         if (target instanceof IpAsset ip) {
@@ -394,12 +435,12 @@ public class AttackSurfaceManager {
             try {
                 String resolvedIpStr = InetAddress.getByName(domain.getValue()).getHostAddress();
                 System.out.println("[*] DNS Resolution successful: " + domain.getValue() + " -> " + resolvedIpStr);
+                domain.setAssociatedIp(resolvedIpStr);
+                domain.setLastScanned(Instant.now());
 
                 var existingIpOpt = findExistingAsset(resolvedIpStr);
                 if (existingIpOpt.isPresent() && existingIpOpt.get() instanceof IpAsset existingIp) {
                     openPorts.forEach(existingIp::addOpenPort);
-                    domain.setAssociatedIp(resolvedIpStr);
-                    domain.setLastScanned(Instant.now());
                     System.out.printf("[+] Merged %d open ports into existing host [%s].%n",
                             openPorts.size(), existingIp.getId());
                 } else {
@@ -407,9 +448,8 @@ public class AttackSurfaceManager {
                     var newIpAsset = new IpAsset(newIpId, resolvedIpStr, domain.getEnvironment(),
                             domain.getExposure(), domain.getOwner(), "/32");
                     openPorts.forEach(newIpAsset::addOpenPort);
-                    domain.setAssociatedIp(resolvedIpStr);
-                    domain.setLastScanned(Instant.now());
                     inventory.add(newIpAsset);
+                    System.out.printf("[+] Created new IpAsset [%s] for resolved IP %s.%n", newIpId, resolvedIpStr);
                 }
             } catch (UnknownHostException e) {
                 System.out.println("[-] Could not resolve domain to an IP address: " + domain.getValue());
@@ -665,8 +705,18 @@ public class AttackSurfaceManager {
 
     private static void runRiskAudit() {
         listAssets();
-        System.out.print("Enter ID of the Asset that required further analysis:");
+        System.out.print("Enter ID of the Asset to audit (or 'ALL' to audit full inventory): ");
         var targetId = scanner.nextLine().trim();
+
+        if ("ALL".equalsIgnoreCase(targetId)) {
+            System.out.println("\n[*] Executing full system risk audit across all registered assets...");
+            for (Asset asset : new ArrayList<>(inventory)) {
+                asset.printAuditSummary();
+                riskEngine.inspectAssetWithPatternMatching(asset, auditScanner, inventory);
+            }
+            System.out.println("\n[+] Full system risk audit completed successfully.");
+            return;
+        }
 
         var target = inventory.stream()
                 .filter(a -> a.getId().equalsIgnoreCase(targetId))
@@ -679,7 +729,6 @@ public class AttackSurfaceManager {
         }
 
         target.printAuditSummary();
-
         riskEngine.inspectAssetWithPatternMatching(target, auditScanner, inventory);
 
         System.out.println("\n--- IDENTIFIED RISK FINDINGS ---");
