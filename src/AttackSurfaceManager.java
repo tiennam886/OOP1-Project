@@ -56,9 +56,9 @@ public class AttackSurfaceManager {
             String menuBuilder = """
                     
                     =======================================================
-                        DEFENSIVE ATTACK SURFACE MANAGEMENT (ASM) CLI
+                               ATTACK SURFACE MANAGEMENT (ASM) CLI
                     =======================================================
-                    1. Add a New Asset (Domain, IP, Cloud Account)
+                    1. Add a New Asset (Domain, IP)
                     2. Show List of Assets\s
                     3. Filter Assets by Risk
                     4. Edit Asset's Metadata
@@ -279,20 +279,20 @@ public class AttackSurfaceManager {
 
         System.out.printf("%n[*] Editing Metadata for Asset [%s] (%s)%n", target.getId(), target.getValue());
         System.out.println("  1. Update Environment (PRODUCTION, STAGING, DEVELOPMENT)");
-        System.out.println("  2. Update Exposure (PUBLIC, INTERNAL, VPC_ONLY)");
+        System.out.println("  2. Update Exposure (PUBLIC, INTERNAL)");
         System.out.println("  3. Update Owner Contact (Name, Email, Department)");
         System.out.print("Select field to update (1-3): ");
 
         String choice = scanner.nextLine().trim();
         switch (choice) {
             case "1" -> {
-                System.out.print("Enter new Environment (PROD/STAGE/DEV): ");
+                System.out.print("Enter new Environment (1: PROD, 2: STAGE, 3: DEV): ");
                 String envInput = scanner.nextLine().trim().toUpperCase();
                 try {
                     Environment newEnv = switch (envInput) {
-                        case "PROD", "PRODUCTION" -> Environment.PROD;
-                        case "STAGE", "STAGING" -> Environment.STAGING;
-                        case "DEV", "DEVELOPMENT" -> Environment.DEV;
+                        case "1" -> Environment.PROD;
+                        case "2" -> Environment.STAGING;
+                        case "3" -> Environment.DEV;
                         default -> Environment.UNKNOWN;
                     };
                     target.setEnvironment(newEnv);
@@ -302,13 +302,13 @@ public class AttackSurfaceManager {
                 }
             }
             case "2" -> {
-                System.out.print("Enter new Exposure (PUBLIC/INTERNAL): ");
+                System.out.print("Enter new Exposure (1: PUBLIC, 2: INTERNAL): ");
                 String expInput = scanner.nextLine().trim().toUpperCase();
                 try {
                     Exposure newExp = switch (expInput) {
-                        case "PUBLIC" -> Exposure.PUBLIC;
-                        case "VPC", "VPC_ONLY" -> Exposure.VPC_ONLY;
-                        default -> Exposure.INTERNAL;
+                        case "1" -> Exposure.PUBLIC;
+                        case "2" -> Exposure.INTERNAL;
+                        default -> Exposure.UNKNOWN;
                     };
                     target.setExposure(newExp);
                     System.out.println("[+] Exposure updated successfully to: " + newExp);
@@ -693,10 +693,15 @@ public class AttackSurfaceManager {
         System.out.print("Input ID of the Asset you wanna delete: ");
         var deleteId = scanner.nextLine().trim();
 
-        var target = inventory.stream()
+        Asset target = inventory.stream()
                 .filter(a -> a.getId().equalsIgnoreCase(deleteId))
                 .findFirst()
-                .orElseThrow(() -> new AssetNotFoundException("[-] Not Found Asset with ID " + deleteId + " to delete!"));
+                .orElse(null);
+
+        if (target == null) {
+            System.out.println("[-] Asset not found in inventory.");
+            return;
+        }
 
         var snap = new AssetSnapshot(
                 target.getId(), target.getValue(), target.getAssetCategory(),
