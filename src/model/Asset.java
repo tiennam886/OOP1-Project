@@ -34,8 +34,13 @@ public abstract sealed class Asset extends NetworkEntity implements Auditable pe
     public String getId() { return id; }
     public String getValue() { return value; }
     public Environment getEnvironment() { return environment; }
+    public void setEnvironment(Environment env) {
+        this.environment = env != null ? env: Environment.UNKNOWN;
+    }
     public Exposure getExposure() { return exposure; }
-
+    public void setExposure(Exposure newExp) {
+        this.exposure = newExp != null ? newExp : Exposure.PUBLIC;
+    }
     public OwnerContact getOwner() {
         return new OwnerContact(this.owner);
     }
@@ -70,16 +75,8 @@ public abstract sealed class Asset extends NetworkEntity implements Auditable pe
         System.out.println("===============================================================================");
     }
 
-    public void setEnvironment(Environment env) {
-        this.environment = env;
-    }
-
-    public void setExposure(Exposure newExp) {
-        this.exposure = newExp;
-    }
-
     public void setOwner(OwnerContact newOwner) {
-        this.owner = newOwner;
+        this.owner = new OwnerContact(newOwner) ;
     }
 
     public Instant getLastScanned() {

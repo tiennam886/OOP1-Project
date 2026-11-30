@@ -100,7 +100,6 @@ public class RiskEngine {
                         evaluatePort(port, banner).forEach(ip::addFinding)
                 );
             }
-
             default -> System.out.println("  -> Unrecognized asset category.");
         }
 
