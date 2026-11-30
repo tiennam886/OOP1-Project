@@ -2,8 +2,7 @@ package core;
 
 import model.*;
 
-import java.util.Arrays;
-import java.util.List;
+import java.util.*;
 import java.util.function.Predicate;
 
 public class AssetFilters {
@@ -21,45 +20,70 @@ public class AssetFilters {
     }
 
     public static List<Asset> filterByApexDomainCluster(List<Asset> inventory, String apexDomainInput) {
-        if (apexDomainInput == null || apexDomainInput.isBlank()) return List.of();
-        String targetApex = apexDomainInput.trim().toLowerCase();
+        if (inventory == null || apexDomainInput == null || apexDomainInput.isBlank()) {
+            return Collections.emptyList();
+        }
 
-        DomainAsset apex = inventory.stream()
+        String cleanApex = apexDomainInput.trim().toLowerCase();
+
+        List<DomainAsset> clusterDomains = inventory.stream()
                 .filter(a -> a instanceof DomainAsset)
                 .map(a -> (DomainAsset) a)
-                .filter(d -> d.getValue().equalsIgnoreCase(targetApex))
-                .findFirst()
-                .orElse(null);
+                .filter(d -> d.getValue().equalsIgnoreCase(cleanApex) || d.getValue().endsWith("." + cleanApex))
+                .toList();
 
-        String associatedIp = (apex != null) ? apex.getAssociatedIp() : null;
+        Set<String> clusterIps = new HashSet<>();
+        for (DomainAsset d : clusterDomains) {
+            if (d.getAssociatedIp() != null && !d.getAssociatedIp().isBlank()) {
+                clusterIps.add(d.getAssociatedIp());
+            }
+        }
 
         return inventory.stream()
                 .filter(a -> {
-                    if (a.getValue().equalsIgnoreCase(targetApex)) return true;
-
                     if (a instanceof DomainAsset d) {
-                        if (d.getValue().endsWith("." + targetApex)) return true;
-                        if (apex != null && apex.getSubdomains().contains(d.getValue().toLowerCase())) return true;
+                        return d.getValue().equalsIgnoreCase(cleanApex) || d.getValue().endsWith("." + cleanApex);
+                    } else if (a instanceof IpAsset ip) {
+                        return clusterIps.contains(ip.getValue());
                     }
-
-                    if (a instanceof IpAsset ip && associatedIp != null) {
-                        return ip.getValue().equalsIgnoreCase(associatedIp);
-                    }
-
                     return false;
                 })
                 .toList();
     }
 
     public static List<Asset> filterByOwner(List<Asset> inventory, String ownerQuery) {
-        if (ownerQuery == null || ownerQuery.isBlank()) return List.of();
-        String q = ownerQuery.trim().toLowerCase();
+        if (inventory == null || ownerQuery == null || ownerQuery.isBlank()) {
+            return Collections.emptyList();
+        }
 
-        return inventory.stream()
-                .filter(a -> a.getOwner() != null && (
-                                a.getOwner().getEmail().toLowerCase().contains(q) ||
-                                a.getOwner().getTeamName().toLowerCase().contains(q)
-                ))
+        String cleanQuery = ownerQuery.trim().toLowerCase();
+
+        List<Asset> directMatches = inventory.stream()
+                .filter(a -> a.getOwner() != null &&
+                        (a.getOwner().getTeamName().toLowerCase().contains(cleanQuery) ||
+                                a.getOwner().getEmail().toLowerCase().contains(cleanQuery)))
                 .toList();
+
+        Set<Asset> resultSet = new LinkedHashSet<>(directMatches);
+
+        for (Asset a : directMatches) {
+            if (a instanceof DomainAsset d) {
+                String domainVal = d.getValue();
+                inventory.stream()
+                        .filter(x -> x instanceof DomainAsset)
+                        .map(x -> (DomainAsset) x)
+                        .filter(apex -> "APEX_DOMAIN".equalsIgnoreCase(apex.getAssetCategory()) &&
+                                (domainVal.equalsIgnoreCase(apex.getValue()) || domainVal.endsWith("." + apex.getValue())))
+                        .forEach(resultSet::add);
+            } else if (a instanceof IpAsset ip) {
+                inventory.stream()
+                        .filter(x -> x instanceof DomainAsset)
+                        .map(x -> (DomainAsset) x)
+                        .filter(d -> ip.getValue().equalsIgnoreCase(d.getAssociatedIp()))
+                        .forEach(resultSet::add);
+            }
+        }
+
+        return new ArrayList<>(resultSet);
     }
 }

@@ -17,7 +17,6 @@ import java.time.Instant;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 public class AttackSurfaceManager {
     private static final String DATA_FILE = "assets.txt";
@@ -484,82 +483,53 @@ public class AttackSurfaceManager {
             return;
         }
 
-        Map<Severity, Long> severityCounts = activeScope.stream()
-                .flatMap(a -> a.getFindings().stream())
-                .collect(Collectors.groupingBy(RiskFinding::severity, Collectors.counting()));
-
-        long criticals = severityCounts.getOrDefault(Severity.CRITICAL, 0L);
-        long highs     = severityCounts.getOrDefault(Severity.HIGH, 0L);
-        long mediums   = severityCounts.getOrDefault(Severity.MEDIUM, 0L);
-        long lows      = severityCounts.getOrDefault(Severity.LOW, 0L);
-        long infos     = severityCounts.getOrDefault(Severity.INFO, 0L);
-
-        System.out.printf("%n  [SCOPE METRICS] Assets in Scope: %d | Total Active Findings: %d%n",
-                activeScope.size(), activeScope.stream().mapToLong(a -> a.getFindings().size()).sum());
-        System.out.printf("  [SEVERITY BREAKDOWN] CRITICAL: %d | HIGH: %d | MEDIUM: %d | LOW: %d | INFO: %d%n",
-                criticals, highs, mediums, lows, infos);
-        System.out.println("------------------------------------------------------------------------------------------");
-
         List<DomainAsset> apexDomains = activeScope.stream()
                 .filter(a -> a instanceof DomainAsset)
                 .map(a -> (DomainAsset) a)
                 .filter(d -> "APEX_DOMAIN".equalsIgnoreCase(d.getAssetCategory()))
                 .toList();
 
-        if (apexDomains.isEmpty()) {
-            System.out.println("[*] No Apex Domains found in the selected scope.");
-            return;
+        if (!apexDomains.isEmpty()) {
+            for (DomainAsset apex : apexDomains) {
+                System.out.printf("%n[CLUSTER] Apex Domain: %s (ID: %s)%n", apex.getValue(), apex.getId());
+                System.out.printf("  Associated IP : %s%n", apex.getAssociatedIp() != null ? apex.getAssociatedIp() : "N/A");
+                System.out.printf("  Subdomains    : %d%n", apex.getSubdomains().size());
+
+                List<RiskFinding> cleanFindings = getCleanClusterFindings(apex, activeScope);
+
+                System.out.println("  --- Cluster Risk Findings ---");
+                if (cleanFindings.isEmpty()) {
+                    System.out.println("  [+] No active vulnerabilities detected in this cluster.");
+                } else {
+                    cleanFindings.forEach(f ->
+                            System.out.printf("  -> [%-8s] (%-15s) %s%n", f.severity(), f.category(), f.message()));
+                }
+                System.out.println("-------------------------------------------------------");
+            }
+        } else {
+            System.out.println("[!] No matching assets found for Dashboard rendering.");
         }
 
-        for (DomainAsset apex : apexDomains) {
-            String scanTimeStr = (apex.getLastScanned() != null) ? apex.getLastScanned().toString() : "Never Scanned";
-            String ownerStr = (apex.getOwner() != null) ? apex.getOwner().toString() + ")" : "Unassigned";
+        List<IpAsset> standaloneIps = activeScope.stream()
+                .filter(a -> a instanceof IpAsset)
+                .map(a -> (IpAsset) a)
+                .toList();
 
-            System.out.printf("%n APEX DOMAIN CLUSTER: [%s] (ID: %s | Env: %s | Owner: %s)%n",
-                    apex.getValue(), apex.getId(), apex.getEnvironment(), ownerStr);
-            System.out.printf("   Last Audit Timestamp: %s%n", scanTimeStr);
-
-            String assocIp = apex.getAssociatedIp();
-            IpAsset matchingIpAsset = null;
-
-            if (assocIp != null && !assocIp.isBlank()) {
-                System.out.printf("   ├── Associated IP: %s%n", assocIp);
-
-                matchingIpAsset = inventory.stream()
-                        .filter(a -> a instanceof IpAsset)
-                        .map(a -> (IpAsset) a)
-                        .filter(ip -> ip.getValue().equalsIgnoreCase(assocIp))
-                        .findFirst()
-                        .orElse(null);
-
-                if (matchingIpAsset != null && !matchingIpAsset.getOpenPorts().isEmpty()) {
-                    System.out.printf("   │    └── Open Service Ports: %s%n", matchingIpAsset.getOpenPorts());
-                }
-            } else {
-                System.out.println("   ├── Associated IP: Unresolved (Tip: Run Option 3 Discovery first)");
-            }
-
-            Set<String> subdomains = apex.getSubdomains();
-            System.out.printf("   └── Related Subdomains (%d total): %s%n",
-                    subdomains.size(), subdomains.isEmpty() ? "None" : String.join(", ", subdomains));
-
-            List<RiskFinding> clusterFindings = new ArrayList<>(apex.getFindings());
-            if (matchingIpAsset != null) {
-                for (RiskFinding ipFinding : matchingIpAsset.getFindings()) {
-                    if (!clusterFindings.contains(ipFinding)) {
-                        clusterFindings.add(ipFinding);
-                    }
+        boolean foundIpRisks = false;
+        System.out.println("\n--- STANDALONE IP HOST FINDINGS ---");
+        for (IpAsset ip : standaloneIps) {
+            if (!ip.getFindings().isEmpty()) {
+                foundIpRisks = true;
+                System.out.printf("%n[HOST] IP Address: %s (ID: %s, Open Ports: %d)%n",
+                        ip.getValue(), ip.getId(), ip.getOpenPorts().size());
+                for (RiskFinding f : ip.getFindings()) {
+                    String msg = f.message().startsWith("[") ? f.message() : String.format("[IP: %s] %s", ip.getValue(), f.message());
+                    System.out.printf("  -> [%-8s] (%-15s) %s%n", f.severity(), f.category(), msg);
                 }
             }
-
-            System.out.println("\n   --- Cluster Risk Findings ---");
-            if (clusterFindings.isEmpty()) {
-                System.out.println("   [+] Clean posture. No active vulnerabilities detected.");
-            } else {
-                clusterFindings.forEach(f -> System.out.printf("   -> [%-8s] (%-14s) %s%n",
-                        f.severity(), f.category(), f.message()));
-            }
-            System.out.println("------------------------------------------------------------------------------------------");
+        }
+        if (!foundIpRisks) {
+            System.out.println("  [+] No active vulnerabilities on standalone IP hosts in this scope.");
         }
     }
 
@@ -603,6 +573,19 @@ public class AttackSurfaceManager {
             out.println("===============================================================================\n");
             out.println("1. DOMAIN INFRASTRUCTURE & APEX CLUSTERS");
             out.println("-------------------------------------------------------------------------------");
+            out.printf("%-6s | %-25s | %-15s | %-10s | %-8s | %-20s%n",
+                    "ID", "VALUE", "CATEGORY", "ENV", "EXPOSURE", "OWNER");
+            out.println("--------------------------------------------------------------------------------");
+            for (Asset a : exportScope) {
+                String ownerStr = (a.getOwner() != null) ? a.getOwner().getTeamName() : "N/A";
+                out.printf("%-6s | %-25s | %-15s | %-10s | %-8s | %-20s%n",
+                        a.getId(), a.getValue(), a.getAssetCategory(), a.getEnvironment(),
+                        a.getExposure(), ownerStr);
+            }
+            out.println();
+
+            out.println("2. HIERARCHICAL RISK DASHBOARD & CLUSTER FINDINGS");
+            out.println("--------------------------------------------------------------------------------");
 
             List<DomainAsset> apexDomains = exportScope.stream()
                     .filter(a -> a instanceof DomainAsset)
@@ -614,53 +597,18 @@ public class AttackSurfaceManager {
                 out.println("No Apex Domains found in this export scope.");
             } else {
                 for (DomainAsset apex : apexDomains) {
-                    String ownerStr = (apex.getOwner() != null)
-                            ? apex.getOwner().toString() + ")"
-                            : "Unassigned";
+                    out.printf("%n[CLUSTER] Apex Domain: %s (ID: %s)%n", apex.getValue(), apex.getId());
+                    out.printf("  Associated IP : %s%n", apex.getAssociatedIp() != null ? apex.getAssociatedIp() : "N/A");
+                    out.printf("  Subdomains    : %d%n", apex.getSubdomains().size());
+                    List<RiskFinding> cleanFindings = getCleanClusterFindings(apex, exportScope);
 
-                    out.printf("APEX DOMAIN  : %s [ID: %s]%n", apex.getValue(), apex.getId());
-                    out.printf("  Environment  : %s | Exposure: %s | Owner: %s%n",
-                            apex.getEnvironment(), apex.getExposure(), ownerStr);
-                    out.printf("  Last Scanned : %s%n", apex.getLastScanned() != null ? apex.getLastScanned() : "Never");
-
-                    String assocIp = apex.getAssociatedIp();
-                    IpAsset matchingIpAsset = null;
-
-                    if (assocIp != null && !assocIp.isBlank()) {
-                        out.printf("  Associated IP: %s%n", assocIp);
-
-                        matchingIpAsset = inventory.stream()
-                                .filter(a -> a instanceof IpAsset)
-                                .map(a -> (IpAsset) a)
-                                .filter(ip -> ip.getValue().equalsIgnoreCase(assocIp))
-                                .findFirst()
-                                .orElse(null);
-
-                        if (matchingIpAsset != null && !matchingIpAsset.getOpenPorts().isEmpty()) {
-                            out.printf("    └── Open Service Ports: %s%n", matchingIpAsset.getOpenPorts());
-                        }
+                    out.println("  --- Cluster Risk Findings ---");
+                    if (cleanFindings.isEmpty()) {
+                        out.println("  [+] No active vulnerabilities detected in this cluster.");
                     } else {
-                        out.println("  Associated IP: Unresolved (Tip: Run Option 3 Discovery first)");
-                    }
-
-                    out.printf("  Subdomains (%d): %s%n", apex.getSubdomains().size(),
-                            apex.getSubdomains().isEmpty() ? "None" : String.join(", ", apex.getSubdomains()));
-
-                    List<RiskFinding> clusterFindings = new ArrayList<>(apex.getFindings());
-                    if (matchingIpAsset != null) {
-                        for (RiskFinding ipFinding : matchingIpAsset.getFindings()) {
-                            if (!clusterFindings.contains(ipFinding)) {
-                                clusterFindings.add(ipFinding);
-                            }
+                        for (RiskFinding f : cleanFindings) {
+                            out.printf("  -> [%-8s] (%-15s) %s%n", f.severity(), f.category(), f.message());
                         }
-                    }
-
-                    if (!clusterFindings.isEmpty()) {
-                        out.println("  Cluster Vulnerability Findings:");
-                        clusterFindings.forEach(f ->
-                                out.printf("    - [%-8s] (%-14s) %s%n", f.severity(), f.category(), f.message()));
-                    } else {
-                        out.println("  Cluster Vulnerability Findings: None detected.");
                     }
                     out.println("-------------------------------------------------------------------------------");
                 }
@@ -673,22 +621,14 @@ public class AttackSurfaceManager {
                     .map(a -> (IpAsset) a)
                     .toList();
 
-            if (ipAssets.isEmpty()) {
-                out.println("No standalone IP assets in this export scope.");
-            } else {
-                for (IpAsset ip : ipAssets) {
-                    out.printf("IP HOST: %s [ID: %s] | Open Ports: %d%n",
+            for (IpAsset ip : ipAssets) {
+                if (!ip.getFindings().isEmpty()) {
+                    out.printf("%n[HOST] IP Address: %s (ID: %s, Open Ports: %d)%n",
                             ip.getValue(), ip.getId(), ip.getOpenPorts().size());
-                    if (!ip.getOpenPorts().isEmpty()) {
-                        ip.getOpenPorts().forEach((port, banner) ->
-                                out.printf("  - Port %-5d : %s%n", port, banner));
+                    for (RiskFinding f : ip.getFindings()) {
+                        String msg = f.message().startsWith("[") ? f.message() : String.format("[IP: %s] %s", ip.getValue(), f.message());
+                        out.printf("  -> [%-8s] (%-15s) %s%n", f.severity(), f.category(), msg);
                     }
-                    if (!ip.getFindings().isEmpty()) {
-                        out.println("  Vulnerabilities:");
-                        ip.getFindings().forEach(f ->
-                                out.printf("    - [%-8s] (%-14s) %s%n", f.severity(), f.category(), f.message()));
-                    }
-                    out.println("-------------------------------------------------------------------------------");
                 }
             }
 
@@ -918,6 +858,64 @@ public class AttackSurfaceManager {
         if (ip == null || ip.isBlank()) return false;
         String trimmedIp = ip.trim();
         return IPV4_PATTERN.matcher(trimmedIp).matches() || IPV6_PATTERN.matcher(trimmedIp).matches();
+    }
+
+    private static List<RiskFinding> getCleanClusterFindings(DomainAsset apexDomain, List<Asset> activeScope) {
+        Map<String, RiskFinding> cleanMap = new LinkedHashMap<>();
+
+        if (activeScope.contains(apexDomain)) {
+            for (RiskFinding f : apexDomain.getFindings()) {
+                cleanMap.putIfAbsent(f.message(), f);
+            }
+        }
+
+        if (apexDomain.getAssociatedIp() != null && !apexDomain.getAssociatedIp().isBlank()) {
+            activeScope.stream()
+                    .filter(a -> a instanceof IpAsset && a.getValue().equalsIgnoreCase(apexDomain.getAssociatedIp()))
+                    .map(a -> (IpAsset) a)
+                    .findFirst()
+                    .ifPresent(ipAsset -> {
+                        for (RiskFinding f : ipAsset.getFindings()) {
+                            String msg = formatFindingMessage(f.message(), apexDomain.getValue(), ipAsset.getValue());
+                            cleanMap.putIfAbsent(msg, new RiskFinding(f.severity(), f.category(), msg, f.detectedAt()));
+                        }
+                    });
+        }
+
+        List<DomainAsset> subAssets = activeScope.stream()
+                .filter(a -> a instanceof DomainAsset)
+                .map(a -> (DomainAsset) a)
+                .filter(d -> d.getValue().endsWith("." + apexDomain.getValue()) && !d.getValue().equalsIgnoreCase(apexDomain.getValue()))
+                .toList();
+
+        for (DomainAsset subDomain : subAssets) {
+            for (RiskFinding f : subDomain.getFindings()) {
+                cleanMap.putIfAbsent(f.message(), f);
+            }
+
+            String subIp = subDomain.getAssociatedIp();
+            if (subIp != null && !subIp.isBlank()) {
+                activeScope.stream()
+                        .filter(a -> a instanceof IpAsset && a.getValue().equalsIgnoreCase(subIp))
+                        .map(a -> (IpAsset) a)
+                        .findFirst()
+                        .ifPresent(subIpAsset -> {
+                            for (RiskFinding f : subIpAsset.getFindings()) {
+                                String msg = formatFindingMessage(f.message(), subDomain.getValue(), subIpAsset.getValue());
+                                cleanMap.putIfAbsent(msg, new RiskFinding(f.severity(), f.category(), msg, f.detectedAt()));
+                            }
+                        });
+            }
+        }
+
+        return new ArrayList<>(cleanMap.values());
+    }
+
+    private static String formatFindingMessage(String originalMsg, String domainVal, String ipVal) {
+        if (originalMsg.startsWith("[")) {
+            return originalMsg;
+        }
+        return String.format("[%s | IP: %s] %s", domainVal, ipVal, originalMsg);
     }
 }
 
